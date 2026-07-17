@@ -2,51 +2,58 @@
 
 Updated per commit. Newest entry on top.
 
+## Query timing in the REPL
+
+sqlite-CLI-style dot commands and per-query timing:
+
+```
+> .help
+Meta-commands (each on its own line, no trailing ';'):
+  .timer on    print elapsed wall-clock time after each query
+  .timer off   silence timing (default)
+  .help        show this list
+
+> .timer on
+Timer on.
+
+> SELECT 42;
+[…]
+Run Time: 1.121 ms
+
+> CALL dbgen(sf=0.01);
+[…]
+Run Time: 205.541 ms
+
+> PRAGMA tpch(1);
+[…]
+Run Time: 6.641 ms
+```
+
+Timing is measured around `Connection::Query()` only — `result->Print()` is
+UI and its cost is deliberately excluded. Elapsed auto-scales: ns / μs / ms
+/ s so a 900 ns statement doesn't render as `0.000 ms` and a 3.7 s scan
+doesn't come out `3700.000 ms`. Default is off, matching the previous REPL
+behaviour.
+
+Dot commands are recognised only at the start of a fresh statement (empty
+SQL accumulator), so a multi-line SQL block whose second line happens to
+begin with `.` isn't swallowed as a meta-command.
+
 ## POSIX stubs: silent → loud
 
-Every stub in `miniosv/stubs/posix_stubs.cc` now halts the guest with an
-explicit serial-console line if it's ever actually called at runtime:
+Every stub in `miniosv/stubs/posix_stubs.cc` halts the guest with an
+explicit serial-console line if it's ever actually called at runtime.
+(See PR #9.)
 
-```
-> SELECT SINH(1);
-miniduckdb: fatal — unsupported libc call to 'sinh'; halting.
-```
+## Static TPC-H generator + core_functions → TPC-H queries run
 
-The previous behaviour (return `NAN` / return `-1` / set `errno`) satisfied
-the linker but turned any real call into silently-wrong results. Loud
-halting makes misuse impossible to miss and keeps this file honest about
-the libc surface we don't implement.
-
-Covered: `fseek`, `ftell` (yyjson's FILE\*-based JSON reader), `realpath`
-(DuckDB filesystem path canonicalization), `acosh`, `asinh`, `atanh`,
-`cosh`, `sinh`, `tanh`, `lgamma`, `tgamma` (SQL wrappers in
-`core_functions`).
-
-Verified:
-- TPC-H Q1 still runs (none of the stubs are on that path).
-- `SELECT SINH(1);` in the REPL prints the panic line and halts.
-- `nm` on the linked kernel confirms every one of these symbols resolves
-  to `posix_stubs.o` — no weak libc definition is winning.
-
-Related audit (kernel side, not this fork): `nm` on `duckdb.o` reports
-`dlopen`, `dlsym`, `mmap`, `munmap`, `sysconf`, `getenv` as undefined
-references, all satisfied by miniOSv's own libc — `libc/{dlfcn,mman,env}.o`
-and `runtime.o`. That leaves the correctness of those miniOSv-side stubs
-outside the scope of this fork; if they turn out to silently misbehave
-(e.g. `mmap` returning a nonsense pointer), the fix lives in miniOSv,
-not here.
-
-## Static TPC-H generator + core_functions → TPC-H Q1 runs
-
-Two DuckDB extensions linked in, registered at startup via
-`db.LoadStaticExtension<T>()`. All 22 queries execute at SF 0.01. (See
-PR #8.)
+Two DuckDB extensions linked in, registered at startup. All 22 queries
+execute at SF 0.01. (See PR #8.)
 
 ## Serial-console REPL
 
-Guest reads SQL from the serial console until Ctrl-D; multi-line accumulates
-until `;`. Bypasses libc stdin (which returns EOF) and polls COM1 directly.
-(See PR #7.)
+Guest reads SQL from the serial console until Ctrl-D. Bypasses libc stdin
+(which returns EOF) and polls COM1 directly. (See PR #7.)
 
 ## `SELECT 42` runs inside miniOSv
 
@@ -69,8 +76,3 @@ PR #6.)
 
 - `app-objects` picks up the driver, stubs, amalgamation, and both linked
   extensions.
-
-**Next:** open. Bootstrap is done; port surface is loud about what it does
-not support. Follow-up threads (from earlier discussion): persistent
-storage would need NVMe + FS in the kernel; a network-served query
-protocol would need networking exposed to app code.
