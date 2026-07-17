@@ -158,7 +158,12 @@ template FMT_API int internal::format_float(long double, int,
                                             internal::buffer<char>&);
 
 // Explicit instantiations for wchar_t.
-
+//
+// miniOSv: libc++ is built narrow-only. char_traits<wchar_t> is undefined,
+// so basic_string<wchar_t> cannot be instantiated. These explicit
+// instantiations were the only remaining forcing sites; nothing in the
+// miniOSv image actually calls them. Gate them out under our define.
+#ifndef DUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS
 template FMT_API std::string internal::grouping_impl<wchar_t>(locale_ref);
 template FMT_API wchar_t internal::thousands_sep_impl(locale_ref);
 template FMT_API wchar_t internal::decimal_point_impl(locale_ref);
@@ -168,4 +173,5 @@ template FMT_API void internal::buffer<wchar_t>::append(const wchar_t*,
 
 template FMT_API std::wstring internal::vformat<wchar_t>(
     wstring_view, basic_format_args<wformat_context>);
+#endif
 FMT_END_NAMESPACE
