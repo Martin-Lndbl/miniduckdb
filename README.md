@@ -1,51 +1,63 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="logo/DuckDB_Logo-horizontal.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="logo/DuckDB_Logo-horizontal-dark-mode.svg">
-    <img alt="DuckDB logo" src="logo/DuckDB_Logo-horizontal.svg" height="100">
-  </picture>
-</div>
-<br>
+# miniduckdb
 
-<p align="center">
-  <a href="https://github.com/duckdb/duckdb/actions"><img src="https://github.com/duckdb/duckdb/actions/workflows/Main.yml/badge.svg?branch=main" alt="Github Actions Badge"></a>
-  <a href="https://discord.gg/tcvwpjfnZx"><img src="https://shields.io/discord/909674491309850675" alt="discord" /></a>
-  <a href="https://github.com/duckdb/duckdb/releases/"><img src="https://img.shields.io/github/v/release/duckdb/duckdb?color=brightgreen&display_name=tag&logo=duckdb&logoColor=white" alt="Latest Release"></a>
-</p>
+A hard fork of [DuckDB](https://github.com/duckdb/duckdb) `v1.5.4`, ported to
+[miniOSv](https://github.com/Martin-Lndbl/x86OSv) — a slim x86-64 research
+unikernel derived from OSv.
 
-## DuckDB
+## Why a hard fork?
 
-DuckDB is a high-performance analytical database system. It is designed to be fast, reliable, portable, and easy to use. DuckDB provides a rich SQL dialect with support far beyond basic SQL. DuckDB supports arbitrary and nested correlated subqueries, window functions, collations, complex types (arrays, structs, maps), and [several extensions designed to make SQL easier to use](https://duckdb.org/docs/stable/sql/dialect/friendly_sql.html).
+DuckDB assumes a reasonably complete POSIX + C++ environment. miniOSv is
+deliberately minimal: llvm-libc, a stripped-down libc++ (no wide characters,
+no full locale), a single application statically linked into the kernel image,
+no dynamic loader, and only the parts of the POSIX surface that the kernel
+actually needs to boot itself.
 
-DuckDB is available as a [standalone CLI application](https://duckdb.org/docs/stable/clients/cli/overview) and has clients for [Python](https://duckdb.org/docs/stable/clients/python/overview), [R](https://duckdb.org/docs/stable/clients/r), [Java](https://duckdb.org/docs/stable/clients/java), [Wasm](https://duckdb.org/docs/stable/clients/wasm/overview), etc., with deep integrations with packages such as [pandas](https://duckdb.org/docs/guides/python/sql_on_pandas) and [dplyr](https://duckdb.org/docs/stable/clients/r#duckplyr-dplyr-api).
+Bridging the two requires patches. This fork does all of them on the DuckDB
+side. **The miniOSv kernel is not modified.** When DuckDB reaches for something
+miniOSv does not provide, the fix lives here — either as a shim under
+`miniosv/stubs/` or as an in-place patch to `src/`.
 
-For more information on using DuckDB, please refer to the [DuckDB documentation](https://duckdb.org/docs/stable/).
+Upstream DuckDB is not a goal. This tree will diverge and there is no plan to
+submit anything back.
 
-## Installation
+## Build
 
-If you want to install DuckDB, please see [our installation page](https://duckdb.org/docs/installation/) for instructions.
+miniduckdb is not built standalone. It is the single application linked into
+the miniOSv kernel image. From an
+[x86OSv](https://github.com/Martin-Lndbl/x86OSv) checkout:
 
-## Data Import
-
-For CSV files and Parquet files, data import is as simple as referencing the file in the FROM clause:
-
-```sql
-SELECT * FROM 'myfile.csv';
-SELECT * FROM 'myfile.parquet';
+```sh
+git clone -b feature/miniosv-port \
+    https://github.com/Martin-Lndbl/miniduckdb.git app
+nix develop .#cli --command make -j
 ```
 
-Refer to our [Data Import](https://duckdb.org/docs/stable/data/overview) section for more information.
+The kernel image lands in `build/release.x64/loader.img`. Boot it locally in
+QEMU with `scripts/run.py`, or deploy to AWS EC2 with
+`scripts/aws-deploy.py --attach`.
 
-## SQL Reference
+## Status
 
-The documentation contains a [SQL introduction and reference](https://duckdb.org/docs/stable/sql/introduction).
+Bootstrapping — the port does not yet run queries. See:
 
-## Development
+- [miniosv/docs/PLAN.md](miniosv/docs/PLAN.md) — the roadmap and porting
+  principles.
+- [miniosv/docs/STATUS.md](miniosv/docs/STATUS.md) — what compiles, what runs,
+  what is stubbed, what is blocked.
 
-For development, DuckDB requires [CMake](https://cmake.org), Python 3 and a `C++11` compliant compiler. In the root directory, run `make` to compile the sources. For development, use `make debug` to build a non-optimized debug version. You should run `make unit` and `make allunit` to verify that your version works properly after making changes. To test performance, you can run `BUILD_BENCHMARK=1 BUILD_TPCH=1 make` and then perform several standard benchmarks from the root directory by executing `./build/release/benchmark/benchmark_runner`. The details of benchmarks are in our [Benchmark Guide](benchmark/README.md).
+## Layout
 
-Please also refer to our [Build Guide](https://duckdb.org/docs/stable/dev/building/overview) and [Contribution Guide](CONTRIBUTING.md).
+- `src/`, `scripts/`, `third_party/`, `extension/`, ... — DuckDB upstream tree,
+  patched in place as needed.
+- `miniosv/` — all miniOSv-specific additions kept in one subtree:
+  integration code, POSIX shims, and docs.
+- `Makefile` — replaces upstream's CMake wrapper. This is the entry point
+  miniOSv sees when its top-level Makefile does `include app/Makefile`.
+- `README.upstream.md` — the original DuckDB README, preserved for reference.
+- `LICENSE`, `CITATION.cff`, `CODE_OF_CONDUCT.md`, ... — unchanged from
+  upstream.
 
-## Support
+## License
 
-See the [Support Options](https://duckdblabs.com/support/) page and the dedicated [`endoflife.date`](https://endoflife.date/duckdb) page.
+DuckDB is MIT-licensed (see [LICENSE](LICENSE)); this fork inherits that
+license.

@@ -294,8 +294,9 @@ cmake-build-release
 cmake-build-relwithdebinfo
 CMakeUserPresets.json
 
-# Generated documentation
-docs
+# Generated documentation (upstream's Doxygen output; scoped to top-level so
+# our miniosv/docs/ is not swept up).
+/docs
 
 # tests
 test/test.sql
