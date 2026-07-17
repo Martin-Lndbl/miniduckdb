@@ -59,9 +59,8 @@ benchmark, just a snapshot.
 - **`tpch-sf10-fp-off.csv`** — miniOSv's `feature/eh-frame-backtrace`
   branch (that flag removed; backtraces walk `.eh_frame` instead of the
   RBP chain).
-- **`tpch-sf10-fp-comparison.png`** — grouped-bars visualisation of the
-  two CSVs, produced by `plot.py`. Kept in-tree so it's visible on the
-  GitHub PR that added the harness.
+Running `plot.py` also writes `tpch-sf10-fp-comparison.png` next to
+these files, but that PNG is not tracked — regenerate it locally.
 
 Both runs: SF=10, 5 iterations per query, 32 G guest memory, 8 vcpus,
 KVM. Identical miniduckdb source (this branch's parent commit).
