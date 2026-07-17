@@ -2,39 +2,40 @@
 
 Updated per commit. Newest entry on top.
 
+## Vendored cpp-httplib disabled
+
+- `Makefile` adds `-DDUCKDB_DISABLE_BUILTIN_HTTPLIB` to the amalgamation TU's
+  compile line. Upstream's own guard skips the entire cpp-httplib block,
+  which pulls in `<arpa/inet.h>`, `<netdb.h>`, `<poll.h>`, `<sys/socket.h>`,
+  `<netinet/in.h>`, `<netinet/tcp.h>`, `<net/if.h>`, `<sys/un.h>`,
+  `<ifaddrs.h>` — a whole networking stack miniOSv doesn't provide.
+- With httplib gone, DuckDB has no built-in HTTP client. That's fine for
+  local queries; if a later feature wants HTTP (e.g. the httpfs extension),
+  we'll port miniOSv's own networking to DuckDB rather than dragging a full
+  POSIX socket layer under it.
+
+The amalgamation compile is now down to **4 errors, all wide-character
+related** — 3 direct `std::wstring` / `std::wstringstream` collisions with
+libc++'s narrow-only build, plus 1 cascading `vformat` explicit-instantiation
+failure that depends on `wstring`. The next PR patches these in `src/`.
+
 ## POSIX shims: `<libgen.h>`
 
 - `miniosv/stubs/libgen.h` provides POSIX `basename()` and `dirname()` as
-  small `static inline` implementations. DuckDB uses `basename()` in exactly
-  one place (extracting a friendly process name from argv[0]-style input);
-  llvm-libc does not ship `<libgen.h>`.
+  small `static inline` implementations.
 - `Makefile` puts `-Iapp/miniosv/stubs` on the amalgamation TU's compile line
-  only — the rest of the kernel still uses llvm-libc's headers unshadowed.
-
-The amalgamation compile now clears the `<libgen.h>` file-not-found fatal.
-The next fatal is inside the vendored cpp-httplib block (`<arpa/inet.h>` at
-duckdb.cpp:282913, followed by ~8 more networking headers). That block is
-gated by `#ifndef DUCKDB_DISABLE_BUILTIN_HTTPLIB` upstream, so the next PR
-disables it via a compile-time flag rather than shimming a networking stack.
-
-Beyond httplib, the known remaining errors are the `std::wstring` /
-`std::wstringstream` collisions with libc++'s narrow-only build (source
-patch, planned two PRs out).
+  only.
 
 ## Amalgamation build wired (latent)
 
 - `Makefile` gains rules to regenerate `src/amalgamation/duckdb.{hpp,cpp}` on
-  demand via upstream's `scripts/amalgamation.py`, and a compile rule for the
-  resulting `.cpp` (with `-Wno-error -w` so DuckDB's vendored warnings do not
-  fail the kernel's strict `-Werror` surface).
-- Both rules sit **latent** — no top-level target depends on the amalgamation
-  object yet, so `make -j` from miniOSv still only compiles our driver.
+  demand and compile the resulting `.cpp` with `-Wno-error -w`.
+- Latent — no top-level target depends on the amalgamation object yet.
 
 ## Skeleton in place
 
-- `Makefile` (fork root) declares `app-objects = app/miniosv/main.o` so
-  miniOSv's build picks up our driver.
+- `Makefile` declares `app-objects = app/miniosv/main.o`.
 - `miniosv/main.cc` prints one line and halts.
 
-**Next:** disable the vendored cpp-httplib block via
-`-DDUCKDB_DISABLE_BUILTIN_HTTPLIB` on the amalgamation TU's compile line.
+**Next:** patch `std::wstring` / `std::wstringstream` usage out of DuckDB
+source; regenerate the amalgamation. Should clear the last compile errors.
