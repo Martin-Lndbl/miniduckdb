@@ -45,9 +45,12 @@ $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
 
 # The vendored TU is .cpp (upstream convention), not the kernel's .cc — add a
 # targeted rule instead of teaching the top-level %.o: %.cc pattern about .cpp.
+# -Iapp/miniosv/stubs makes the fork's POSIX shim headers (currently just
+# <libgen.h>) visible ONLY to the DuckDB TU, so the rest of the kernel keeps
+# using llvm-libc's headers unshadowed.
 $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(out)/.libcxx-built
 	$(makedir)
-	$(call quiet, $(CXX) $(CXXFLAGS) -Wno-error -w -c -o $@ $<, CXX $<)
+	$(call quiet, $(CXX) $(CXXFLAGS) -Iapp/miniosv/stubs -Wno-error -w -c -o $@ $<, CXX $<)
 
 # Phony convenience: `make amalgamation` from miniOSv root regenerates without
 # linking. Useful when iterating on src/ patches.
