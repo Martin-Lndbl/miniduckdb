@@ -1,23 +1,129 @@
-// osv_app_main is the entry point miniOSv calls once early boot finishes.
-// This is the miniOSv-side driver for the DuckDB port. For the first
-// bootstrap milestone it opens an in-memory database, runs a trivial
-// SELECT, prints the result, and halts so the guest console keeps the
-// output visible.
+// miniOSv-side driver for miniduckdb.
+//
+// Runs a serial-console SQL REPL against an in-memory DuckDB. miniOSv's
+// llvm-libc stdin path returns EOF (libc/stdio/llvm_stdio.cc), so we bypass
+// it and read the COM1 UART directly. The kernel is a single-address-space
+// unikernel, so port I/O from app code just works.
 
 #include "duckdb.hpp"
 
+#include <cstdint>
 #include <cstdio>
+#include <string>
+
+namespace {
+
+// COM1 UART register layout (see drivers/isa-serial-base.cc in miniOSv).
+constexpr uint16_t COM1_BASE   = 0x3f8;
+constexpr uint16_t COM1_DATA   = COM1_BASE + 0;
+constexpr uint16_t COM1_LSR    = COM1_BASE + 5;
+constexpr uint8_t  LSR_RX_READY = 0x01;
+
+inline uint8_t inb(uint16_t port)
+{
+    uint8_t val;
+    asm volatile("inb %1, %0" : "=a"(val) : "Nd"(port));
+    return val;
+}
+
+int read_char_blocking()
+{
+    while (!(inb(COM1_LSR) & LSR_RX_READY)) {
+        asm volatile("pause");
+    }
+    return inb(COM1_DATA);
+}
+
+// Read one line from the console. Handles CR/LF as terminator, DEL/BS for
+// edits, Ctrl-C to cancel the current line (returns false), Ctrl-D as EOF
+// (returns false with `eof` set).
+bool read_line(std::string &out, bool &eof)
+{
+    out.clear();
+    eof = false;
+    for (;;) {
+        int c = read_char_blocking();
+        if (c == '\r' || c == '\n') {
+            printf("\n");
+            fflush(stdout);
+            return true;
+        }
+        if (c == 0x7f || c == 0x08) {
+            if (!out.empty()) {
+                out.pop_back();
+                printf("\b \b");
+                fflush(stdout);
+            }
+            continue;
+        }
+        if (c == 0x03) {         // Ctrl-C
+            printf("^C\n");
+            fflush(stdout);
+            return false;
+        }
+        if (c == 0x04) {         // Ctrl-D
+            printf("\n");
+            fflush(stdout);
+            eof = true;
+            return false;
+        }
+        if (c < 0x20) continue;  // ignore other control chars
+        out.push_back(static_cast<char>(c));
+        printf("%c", static_cast<char>(c));
+        fflush(stdout);
+    }
+}
+
+bool statement_complete(const std::string &sql)
+{
+    auto end = sql.find_last_not_of(" \t\r\n");
+    return end != std::string::npos && sql[end] == ';';
+}
+
+void print_banner()
+{
+    printf("\n");
+    printf("miniduckdb REPL — in-memory DuckDB on miniOSv\n");
+    printf("End statements with ';'. Ctrl-C cancels, Ctrl-D exits.\n");
+    printf("\n");
+}
+
+}
 
 extern "C" void osv_app_main()
 {
-    printf("miniduckdb: opening in-memory database\n");
     duckdb::DuckDB db(nullptr);
     duckdb::Connection con(db);
 
-    auto result = con.Query("SELECT 42 AS answer, 'hello from miniOSv' AS greeting;");
-    result->Print();
+    print_banner();
 
-    printf("miniduckdb: query complete; halting\n");
+    std::string sql;
+    std::string line;
+    bool eof = false;
+
+    while (!eof) {
+        printf("%s", sql.empty() ? "> " : ". ");
+        fflush(stdout);
+
+        if (!read_line(line, eof)) {
+            // Ctrl-C or Ctrl-D: drop any accumulated statement.
+            sql.clear();
+            continue;
+        }
+
+        if (!sql.empty()) sql.push_back('\n');
+        sql += line;
+
+        if (!statement_complete(sql)) {
+            continue;
+        }
+
+        auto result = con.Query(sql);
+        result->Print();
+        sql.clear();
+    }
+
+    printf("miniduckdb: REPL exited; halting\n");
     while (true) {
         asm volatile("" ::: "memory");
     }

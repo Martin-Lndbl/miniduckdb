@@ -1,8 +1,8 @@
 # miniduckdb
 
 A hard fork of [DuckDB](https://github.com/duckdb/duckdb) `v1.5.4`, ported to
-[miniOSv](https://github.com/Martin-Lndbl/x86OSv) — a slim x86-64 research
-unikernel derived from OSv.
+[miniOSv](https://github.com/seb711/miniosv) — a slim research unikernel
+targeting x86-64 and aarch64, derived from OSv.
 
 ## Why a hard fork?
 
@@ -24,7 +24,7 @@ submit anything back.
 
 miniduckdb is not built standalone. It is the single application linked into
 the miniOSv kernel image. From an
-[x86OSv](https://github.com/Martin-Lndbl/x86OSv) checkout:
+[miniOSv](https://github.com/seb711/miniosv) checkout:
 
 ```sh
 git clone -b feature/miniosv-port \

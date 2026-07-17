@@ -2,72 +2,62 @@
 
 Updated per commit. Newest entry on top.
 
-## `SELECT 42` runs inside miniOSv 🎉
+## Serial-console REPL
 
-The bootstrap milestone is done. `miniosv/main.cc` opens an in-memory
-`duckdb::DuckDB`, gets a `Connection`, runs
-`SELECT 42 AS answer, 'hello from miniOSv' AS greeting;` and prints the
-resulting relation. Serial console after boot:
+`miniosv/main.cc` is now a REPL rather than a one-shot query. The guest
+comes up, prints a banner, and reads SQL statements from the serial console
+until Ctrl-D. Statements can span multiple lines; a terminating `;` is what
+delimits them. Ctrl-C cancels the current statement; backspace edits.
+
+Because miniOSv's `stdin` returns EOF (`libc/stdio/llvm_stdio.cc` in the
+kernel), the REPL bypasses libc and polls the COM1 UART directly via `inb`
+on port `0x3f8` / `0x3fd`. That works because miniOSv is a single-address-
+space unikernel — port I/O from app code hits the hardware just like the
+kernel's own driver would.
+
+Serial session:
 
 ```
-miniosv UEFI stub starting
-OSv v0.1
-Booted up in 1559.12 ms
-miniduckdb: opening in-memory database
-answer  greeting
-INTEGER VARCHAR
+> SELECT 42 AS answer, 41+1 AS also_answer;
+answer  also_answer
+INTEGER INTEGER
 [ Rows: 1]
-42      hello from miniOSv
+42      42
 
-miniduckdb: query complete; halting
+>
+miniduckdb: REPL exited; halting
 ```
 
-### Changes in this milestone
+Under QEMU with `-serial mon:stdio` the prompt appears once boot finishes;
+Ctrl-A C toggles between the QEMU monitor and the guest if input isn't
+routed. On AWS via `aws-deploy.py --attach` the console is the guest serial
+directly.
 
-- `Makefile` — link `app/src/amalgamation/duckdb.o` into the kernel. `main.o`
-  gets `-Iapp/src/amalgamation` so `#include "duckdb.hpp"` resolves.
-- `miniosv/main.cc` — opens the DB, runs the query, prints via
-  `result->Print()`, halts.
-- `miniosv/stubs/posix_stubs.cc` — implementations of three libc symbols
-  llvm-libc does not ship but the DuckDB amalgamation references:
-  `fseek`, `ftell` (used by yyjson's `yyjson_read_fp`), `realpath` (used by
-  DuckDB filesystem code). Each returns an error at runtime. miniOSv does
-  not exercise these code paths — the query flow is entirely in-memory —
-  so the stubs are unreachable at runtime. Their job is purely to satisfy
-  the linker.
+## `SELECT 42` runs inside miniOSv
 
-### What runs
+`miniosv/main.cc` opens an in-memory `duckdb::DuckDB`, gets a `Connection`,
+runs a trivial SELECT, prints the result. (See PR #6.)
 
-- The core DuckDB engine: parser (libpg_query), planner, expression
-  execution, in-memory table storage, catalog, result printing.
-- `fmt` for formatting.
-- Everything the amalgamation includes minus the cpp-httplib block and
-  the wchar_t explicit instantiations (disabled in earlier PRs).
+## Vendored cpp-httplib disabled
 
-### What doesn't yet
+- `Makefile` adds `-DDUCKDB_DISABLE_BUILTIN_HTTPLIB` to the amalgamation
+  TU's compile line.
 
-- File-backed databases (would need a real fs).
-- The httpfs extension (deliberately gated out).
-- Dynamic extension loading (no dlopen).
-- Multi-threaded queries — not tested. `main.cc` runs the single query on
-  the app thread; the connection may still spin threads internally.
+## POSIX shims: `<libgen.h>`
 
-### Earlier milestones
+- `miniosv/stubs/libgen.h` provides POSIX `basename()` and `dirname()` as
+  small `static inline` implementations.
 
-- **Wide-char surface patched** — narrow-only libc++ meets DuckDB's fmt
-  bindings. `wchar_shim.hpp` + a small fmt gate.
-- **Vendored cpp-httplib disabled** — `-DDUCKDB_DISABLE_BUILTIN_HTTPLIB`.
-- **POSIX shims** — `<libgen.h>` (`basename`/`dirname`).
-- **Amalgamation build wired** — regenerates on demand from `src/`.
-- **Integration skeleton** — top-level `Makefile` replaced; `main.cc` stub.
-- **README rewrite** — first commit; explains the fork's purpose.
+## Amalgamation build wired
 
-### Next
+- `Makefile` regenerates `src/amalgamation/duckdb.{hpp,cpp}` on demand and
+  compiles the resulting `.cpp` with `-Wno-error -w`.
 
-Beyond the bootstrap, the interesting questions become app-side rather than
-port-side:
+## Skeleton in place
 
-- Persistent storage: point DuckDB at the NVMe boot disk?
-- Serving queries: a serial-console REPL, or a network protocol once
-  miniOSv's networking is exposed to app code?
-- Benchmarks: how does DuckDB fare on this stack under AWS Nitro?
+- `Makefile` declares `app-objects` including our driver and the
+  amalgamation object.
+
+**Next:** static TPC-H — link DuckDB's `tpch` extension so
+`CALL dbgen(sf=0.01)` populates the in-memory schema and TPC-H queries
+answer from the REPL without ever touching a disk.
