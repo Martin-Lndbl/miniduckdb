@@ -5,7 +5,15 @@
 // it and read the COM1 UART directly. The kernel is a single-address-space
 // unikernel, so port I/O from app code just works.
 
+// Include DuckDB via its canonical public header rather than the
+// amalgamation: the amalgamation strips header guards, so any internal
+// header (e.g. ExtensionLoader) included alongside it triggers
+// redefinition. src/include/duckdb.hpp gates on the same guards the
+// internal headers use, so main.cc, tpch_extension.hpp, and the extension
+// TUs all agree.
 #include "duckdb.hpp"
+#include "tpch_extension.hpp"
+#include "core_functions_extension.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -93,6 +101,15 @@ void print_banner()
 extern "C" void osv_app_main()
 {
     duckdb::DuckDB db(nullptr);
+
+    // Register extensions statically. LoadStaticExtension<T>() is DuckDB's
+    // own path for extensions linked into the main binary rather than
+    // dlopen'd at runtime. core_functions supplies the SQL surface most
+    // queries reach for (sum, avg, extract, ...); tpch adds dbgen and
+    // PRAGMA tpch(N).
+    db.LoadStaticExtension<duckdb::CoreFunctionsExtension>();
+    db.LoadStaticExtension<duckdb::TpchExtension>();
+
     duckdb::Connection con(db);
 
     print_banner();

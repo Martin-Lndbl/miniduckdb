@@ -18,9 +18,25 @@
 # realpath); the stubs return errors — miniOSv does not exercise those code
 # paths at runtime. See miniosv/docs/PLAN.md for porting principles and
 # STATUS.md for what compiles and runs today.
+#
+# The tpch extension is linked in statically: its source files are compiled
+# with the same flags as the amalgamation and main.cc calls the extension's
+# Load() at startup so `CALL dbgen(sf=...)` and the tpch(q) functions are
+# available from the REPL without any dlopen path.
+# Statically linked DuckDB extensions. Enumerate their .cpp files via `find`
+# so we don't have to hand-maintain long file lists — that also picks up new
+# TUs on upstream cherry-picks.
+TPCH_SOURCES           := $(shell find app/extension/tpch           -name '*.cpp')
+CORE_FUNCTIONS_SOURCES := $(shell find app/extension/core_functions -name '*.cpp')
+
+TPCH_OBJECTS           := $(TPCH_SOURCES:.cpp=.o)
+CORE_FUNCTIONS_OBJECTS := $(CORE_FUNCTIONS_SOURCES:.cpp=.o)
+
 app-objects = app/miniosv/main.o \
               app/miniosv/stubs/posix_stubs.o \
-              app/src/amalgamation/duckdb.o
+              app/src/amalgamation/duckdb.o \
+              $(TPCH_OBJECTS) \
+              $(CORE_FUNCTIONS_OBJECTS)
 
 # ---------------------------------------------------------------------------
 # DuckDB single-translation-unit amalgamation.
@@ -83,9 +99,53 @@ $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(o
 
 # main.cc uses the amalgamated DuckDB header. Depend on the generated .hpp
 # so a fresh clone builds it before compiling main.o, and add the include
-# path so `#include "duckdb.hpp"` resolves.
+# path so `#include "duckdb.hpp"` resolves. Also add app/src/include and
+# app/extension/tpch/include so main.cc can register the tpch extension by
+# calling TpchExtension::Load() with an ExtensionLoader.
 $(out)/app/miniosv/main.o: $(DUCKDB_AMAL_HPP)
-$(out)/app/miniosv/main.o: CXXFLAGS += -Iapp/src/amalgamation
+$(out)/app/miniosv/main.o: CXXFLAGS += -Iapp/src/include \
+                                       -Iapp/extension/tpch/include \
+                                       -Iapp/extension/core_functions/include
+
+# Shared DuckDB-extension compile flags. Extensions compile against DuckDB's
+# internal headers (src/include), NOT the amalgamation header (that strips
+# guards and would double-define everything the extensions include). Mirror
+# the amalgamation's feature-disables and the wchar shim so template code
+# compiles cleanly on narrow-only libc++.
+DUCKDB_EXT_CXXFLAGS := -Iapp/miniosv/stubs \
+                       -Iapp/src/include \
+                       -Iapp/third_party/fmt/include \
+                       -Iapp/third_party/hyperloglog \
+                       -Iapp/third_party/tdigest \
+                       -Iapp/third_party/utf8proc/include \
+                       -Iapp/third_party/jaro_winkler \
+                       -Iapp/third_party/skiplist \
+                       -Iapp/third_party/pcg \
+                       -DDUCKDB_DISABLE_BUILTIN_HTTPLIB \
+                       -DDUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS \
+                       -include app/miniosv/stubs/wchar_shim.hpp \
+                       -Wno-error -w
+
+# tpch: needs its own include roots and a preprocessor rename for dbgen's
+# C-style global `verbose`, which otherwise collides with the miniOSv
+# kernel's own `verbose` (core/debug.cc). DuckDB's headers use `verbose`
+# only in comments, so the rename is safe scoped to these TUs.
+$(out)/app/extension/tpch/%.o: app/extension/tpch/%.cpp | generated-headers $(out)/.libcxx-built
+	$(makedir)
+	$(call quiet, $(CXX) $(CXXFLAGS) $(DUCKDB_EXT_CXXFLAGS) \
+	    -Iapp/extension/tpch/include \
+	    -Iapp/extension/tpch/dbgen/include \
+	    -Dverbose=dbgen_verbose \
+	    -c -o $@ $<, CXX $<)
+
+# core_functions: TPC-H queries and most SQL beyond trivial arithmetic use
+# aggregates and scalar functions that live in this extension (sum, avg,
+# extract, ...). Linking it statically gives the REPL a full SQL surface.
+$(out)/app/extension/core_functions/%.o: app/extension/core_functions/%.cpp | generated-headers $(out)/.libcxx-built
+	$(makedir)
+	$(call quiet, $(CXX) $(CXXFLAGS) $(DUCKDB_EXT_CXXFLAGS) \
+	    -Iapp/extension/core_functions/include \
+	    -c -o $@ $<, CXX $<)
 
 # Phony convenience: `make amalgamation` from miniOSv root regenerates without
 # linking. Useful when iterating on src/ patches.
