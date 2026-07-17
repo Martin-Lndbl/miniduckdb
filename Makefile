@@ -48,9 +48,18 @@ $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
 # -Iapp/miniosv/stubs makes the fork's POSIX shim headers (currently just
 # <libgen.h>) visible ONLY to the DuckDB TU, so the rest of the kernel keeps
 # using llvm-libc's headers unshadowed.
+#
+# DuckDB feature disables (see miniosv/docs/STATUS.md for rationale):
+#   -DDUCKDB_DISABLE_BUILTIN_HTTPLIB    skip the vendored cpp-httplib block,
+#                                       which would need a full networking
+#                                       stack (arpa/inet.h, netdb.h, poll.h,
+#                                       sys/socket.h, ...) that miniOSv does
+#                                       not provide. Upstream's own gate.
 $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(out)/.libcxx-built
 	$(makedir)
-	$(call quiet, $(CXX) $(CXXFLAGS) -Iapp/miniosv/stubs -Wno-error -w -c -o $@ $<, CXX $<)
+	$(call quiet, $(CXX) $(CXXFLAGS) -Iapp/miniosv/stubs \
+	    -DDUCKDB_DISABLE_BUILTIN_HTTPLIB \
+	    -Wno-error -w -c -o $@ $<, CXX $<)
 
 # Phony convenience: `make amalgamation` from miniOSv root regenerates without
 # linking. Useful when iterating on src/ patches.
