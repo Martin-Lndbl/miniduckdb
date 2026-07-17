@@ -36,6 +36,19 @@ next one until it sees the prompt.
 Times are captured to millisecond precision (auto-scaled to `ns`/`us`/
 `ms`/`s` on the guest side, converted back to ms in the CSV).
 
+## `plot.py`
+
+Grouped-bar comparison of two CSVs, with a delta-% panel below. Defaults
+to the two `results/tpch-sf10-fp-*.csv` files and writes
+`results/tpch-sf10-fp-comparison.png`.
+
+```sh
+nix-shell -p 'python3.withPackages(ps: with ps; [pandas matplotlib])' \
+  --run 'python3 miniosv/bench/plot.py'
+```
+
+Override paths with `--fp-on / --fp-off / --out`.
+
 ## `results/`
 
 Reference numbers from one specific comparison — not the definitive port
@@ -46,6 +59,9 @@ benchmark, just a snapshot.
 - **`tpch-sf10-fp-off.csv`** — miniOSv's `feature/eh-frame-backtrace`
   branch (that flag removed; backtraces walk `.eh_frame` instead of the
   RBP chain).
+- **`tpch-sf10-fp-comparison.png`** — grouped-bars visualisation of the
+  two CSVs, produced by `plot.py`. Kept in-tree so it's visible on the
+  GitHub PR that added the harness.
 
 Both runs: SF=10, 5 iterations per query, 32 G guest memory, 8 vcpus,
 KVM. Identical miniduckdb source (this branch's parent commit).
