@@ -11,10 +11,16 @@
 # For the fork's purpose and layout, see README.md.
 # For the porting roadmap and current status, see miniosv/docs/{PLAN,STATUS}.md.
 
-# The DuckDB amalgamation is NOT yet linked into the kernel — see
-# miniosv/docs/PLAN.md. `app-objects` will pick up duckdb.o once the stubs and
-# source patches in later PRs make the amalgamation compile cleanly.
-app-objects = app/miniosv/main.o
+# DuckDB is linked into the kernel via its single-TU amalgamation. main.cc
+# uses the public C++ API from src/include/duckdb.hpp; the amalgamation
+# collapses the whole engine into duckdb.cpp. posix_stubs.cc supplies libc
+# symbols DuckDB references but llvm-libc doesn't ship (fseek/ftell/
+# realpath); the stubs return errors — miniOSv does not exercise those code
+# paths at runtime. See miniosv/docs/PLAN.md for porting principles and
+# STATUS.md for what compiles and runs today.
+app-objects = app/miniosv/main.o \
+              app/miniosv/stubs/posix_stubs.o \
+              app/src/amalgamation/duckdb.o
 
 # ---------------------------------------------------------------------------
 # DuckDB single-translation-unit amalgamation.
@@ -28,10 +34,9 @@ app-objects = app/miniosv/main.o
 # warnings don't fail the kernel's -Werror surface; app/miniosv/main.cc and
 # the rest of the kernel still get the full warning treatment.
 #
-# Both rules sit LATENT for now — no top-level target depends on them, so
-# `make -j` still only compiles main.o. To exercise them:
-#   make amalgamation                              # regenerate the .hpp/.cpp
-#   make build/release.x64/app/src/amalgamation/duckdb.o   # compile attempt
+# The generated .cpp is picked up by app-objects (above); `make -j` from
+# miniOSv regenerates it and compiles it into the kernel image. Run
+# `make amalgamation` for a regen-only convenience target.
 # ---------------------------------------------------------------------------
 
 DUCKDB_AMAL_HPP := app/src/amalgamation/duckdb.hpp
@@ -75,6 +80,12 @@ $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(o
 	    -DDUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS \
 	    -include app/miniosv/stubs/wchar_shim.hpp \
 	    -Wno-error -w -c -o $@ $<, CXX $<)
+
+# main.cc uses the amalgamated DuckDB header. Depend on the generated .hpp
+# so a fresh clone builds it before compiling main.o, and add the include
+# path so `#include "duckdb.hpp"` resolves.
+$(out)/app/miniosv/main.o: $(DUCKDB_AMAL_HPP)
+$(out)/app/miniosv/main.o: CXXFLAGS += -Iapp/src/amalgamation
 
 # Phony convenience: `make amalgamation` from miniOSv root regenerates without
 # linking. Useful when iterating on src/ patches.
