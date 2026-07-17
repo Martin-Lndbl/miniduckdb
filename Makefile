@@ -55,10 +55,25 @@ $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
 #                                       stack (arpa/inet.h, netdb.h, poll.h,
 #                                       sys/socket.h, ...) that miniOSv does
 #                                       not provide. Upstream's own gate.
+#   -DDUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS  gate a fork-owned #ifdef in
+#                                             third_party/fmt/format.cc that
+#                                             skips the explicit-instantiation
+#                                             block for wchar_t. libc++ is
+#                                             narrow-only, so those force
+#                                             basic_string<wchar_t> which
+#                                             needs the undefined
+#                                             char_traits<wchar_t>.
+#   -include miniosv/stubs/wchar_shim.hpp     force-include a tiny header
+#                                             that adds std::wstring /
+#                                             std::wstringstream aliases so
+#                                             fmt's template DEFINITIONS
+#                                             (never instantiated) can parse.
 $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(out)/.libcxx-built
 	$(makedir)
 	$(call quiet, $(CXX) $(CXXFLAGS) -Iapp/miniosv/stubs \
 	    -DDUCKDB_DISABLE_BUILTIN_HTTPLIB \
+	    -DDUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS \
+	    -include app/miniosv/stubs/wchar_shim.hpp \
 	    -Wno-error -w -c -o $@ $<, CXX $<)
 
 # Phony convenience: `make amalgamation` from miniOSv root regenerates without
