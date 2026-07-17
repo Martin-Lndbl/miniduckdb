@@ -11,4 +11,45 @@
 # For the fork's purpose and layout, see README.md.
 # For the porting roadmap and current status, see miniosv/docs/{PLAN,STATUS}.md.
 
+# The DuckDB amalgamation is NOT yet linked into the kernel — see
+# miniosv/docs/PLAN.md. `app-objects` will pick up duckdb.o once the stubs and
+# source patches in later PRs make the amalgamation compile cleanly.
 app-objects = app/miniosv/main.o
+
+# ---------------------------------------------------------------------------
+# DuckDB single-translation-unit amalgamation.
+#
+# Upstream ships DuckDB as a many-file CMake build. miniOSv builds a flat set
+# of objects with no CMake, so we collapse DuckDB into one TU via upstream's
+# own scripts/amalgamation.py. The rule regenerates on demand: delete
+# app/src/amalgamation/ and re-run make after patching app/src/.
+#
+# The generated duckdb.cpp is compiled with -w and -Wno-error so vendored
+# warnings don't fail the kernel's -Werror surface; app/miniosv/main.cc and
+# the rest of the kernel still get the full warning treatment.
+#
+# Both rules sit LATENT for now — no top-level target depends on them, so
+# `make -j` still only compiles main.o. To exercise them:
+#   make amalgamation                              # regenerate the .hpp/.cpp
+#   make build/release.x64/app/src/amalgamation/duckdb.o   # compile attempt
+# ---------------------------------------------------------------------------
+
+DUCKDB_AMAL_HPP := app/src/amalgamation/duckdb.hpp
+DUCKDB_AMAL_CPP := app/src/amalgamation/duckdb.cpp
+
+# One Python invocation produces both files; GNU-make grouped targets (`&:`)
+# stops parallel make from firing the script twice.
+$(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
+	@echo "  AMALGAMATE app -> src/amalgamation/"
+	@cd app && python3 scripts/amalgamation.py > /dev/null
+
+# The vendored TU is .cpp (upstream convention), not the kernel's .cc — add a
+# targeted rule instead of teaching the top-level %.o: %.cc pattern about .cpp.
+$(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(out)/.libcxx-built
+	$(makedir)
+	$(call quiet, $(CXX) $(CXXFLAGS) -Wno-error -w -c -o $@ $<, CXX $<)
+
+# Phony convenience: `make amalgamation` from miniOSv root regenerates without
+# linking. Useful when iterating on src/ patches.
+.PHONY: amalgamation
+amalgamation: $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP)
