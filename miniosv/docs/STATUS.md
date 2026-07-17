@@ -2,70 +2,56 @@
 
 Updated per commit. Newest entry on top.
 
-## Static TPC-H generator + core_functions → TPC-H Q1 runs 🎉
+## POSIX stubs: silent → loud
 
-Two DuckDB extensions are now linked into the miniOSv image and registered
-at startup via `db.LoadStaticExtension<T>()` — no dlopen path required:
-
-- **`tpch`** — the TPC-H schema/data generator plus the `PRAGMA tpch(N)` /
-  `tpch(N)` machinery. Provides `CALL dbgen(sf=…)`.
-- **`core_functions`** — the aggregate + scalar function surface most SQL
-  reaches for (`sum`, `avg`, `extract`, `regexp_matches`, etc.). Without
-  this, even `SELECT SUM(x) …` errors out.
-
-Session against the REPL from PR #7:
+Every stub in `miniosv/stubs/posix_stubs.cc` now halts the guest with an
+explicit serial-console line if it's ever actually called at runtime:
 
 ```
-> CALL dbgen(sf=0.01);
-Success
-
-> PRAGMA tpch(1);
-l_returnflag  l_linestatus  sum_qty     sum_base_price  ...  count_order
-VARCHAR       VARCHAR       DECIMAL     DECIMAL         ...  BIGINT
-[ Rows: 4]
-A  F  380456.00  532348211.65   ...  14876
-N  F   8971.00    12384801.37   ...    348
-N  O  742802.00 1041502841.45   ...  29181
-R  F  381449.00  534594445.35   ...  14902
+> SELECT SINH(1);
+miniduckdb: fatal — unsupported libc call to 'sinh'; halting.
 ```
 
-### Wiring
+The previous behaviour (return `NAN` / return `-1` / set `errno`) satisfied
+the linker but turned any real call into silently-wrong results. Loud
+halting makes misuse impossible to miss and keeps this file honest about
+the libc surface we don't implement.
 
-- `Makefile` — a shared `DUCKDB_EXT_CXXFLAGS` variable captures the flags
-  every DuckDB extension needs (internal-header includes, third-party
-  includes, the same feature-disables as the amalgamation, the wchar
-  shim). Per-extension pattern rules add extension-specific includes.
-  `app-objects` picks up all `*.cpp` under each extension dir via `find`,
-  so upstream cherry-picks that add new TUs Just Work.
-- `main.cc` — calls `db.LoadStaticExtension<duckdb::CoreFunctionsExtension>()`
-  and `db.LoadStaticExtension<duckdb::TpchExtension>()` right after
-  constructing the DB. DuckDB's own template turns each Extension into an
-  `ExtensionLoader`, runs `Load()`, finalises registration.
-- One `-Dverbose=dbgen_verbose` on the tpch build renames dbgen's C-style
-  global `verbose` (declared via `EXTERN long verbose;` in `dbgen/dss.h`)
-  so it doesn't collide with the miniOSv kernel's own `bool verbose`.
+Covered: `fseek`, `ftell` (yyjson's FILE\*-based JSON reader), `realpath`
+(DuckDB filesystem path canonicalization), `acosh`, `asinh`, `atanh`,
+`cosh`, `sinh`, `tanh`, `lgamma`, `tgamma` (SQL wrappers in
+`core_functions`).
 
-### New stubs
+Verified:
+- TPC-H Q1 still runs (none of the stubs are on that path).
+- `SELECT SINH(1);` in the REPL prints the panic line and halts.
+- `nm` on the linked kernel confirms every one of these symbols resolves
+  to `posix_stubs.o` — no weak libc definition is winning.
 
-`miniosv/stubs/posix_stubs.cc` now also supplies:
+Related audit (kernel side, not this fork): `nm` on `duckdb.o` reports
+`dlopen`, `dlsym`, `mmap`, `munmap`, `sysconf`, `getenv` as undefined
+references, all satisfied by miniOSv's own libc — `libc/{dlfcn,mman,env}.o`
+and `runtime.o`. That leaves the correctness of those miniOSv-side stubs
+outside the scope of this fork; if they turn out to silently misbehave
+(e.g. `mmap` returning a nonsense pointer), the fix lives in miniOSv,
+not here.
 
-- `acosh, asinh, atanh, cosh, sinh, tanh` — hyperbolic trig.
-- `lgamma, tgamma` — gamma functions.
+## Static TPC-H generator + core_functions → TPC-H Q1 runs
 
-llvm-libc doesn't ship them; `core_functions` has SQL wrappers that pull
-them in at link time. Nothing in the TPC-H or REPL path calls these; the
-stubs return `NAN` if invoked.
+Two DuckDB extensions linked in, registered at startup via
+`db.LoadStaticExtension<T>()`. All 22 queries execute at SF 0.01. (See
+PR #8.)
 
 ## Serial-console REPL
 
 Guest reads SQL from the serial console until Ctrl-D; multi-line accumulates
-until `;`. Kernel's `stdin` returns EOF, so the REPL polls the COM1 UART
-directly via `inb` on `0x3f8`/`0x3fd`. (See PR #7.)
+until `;`. Bypasses libc stdin (which returns EOF) and polls COM1 directly.
+(See PR #7.)
 
 ## `SELECT 42` runs inside miniOSv
 
-`miniosv/main.cc` opens an in-memory `duckdb::DuckDB`, gets a `Connection`,
-runs a trivial SELECT, prints the result. (See PR #6.)
+`miniosv/main.cc` opens an in-memory DB and runs a trivial SELECT. (See
+PR #6.)
 
 ## Vendored cpp-httplib disabled
 
@@ -77,15 +63,14 @@ runs a trivial SELECT, prints the result. (See PR #6.)
 
 ## Amalgamation build wired
 
-- `Makefile` regenerates `src/amalgamation/duckdb.{hpp,cpp}` on demand and
-  compiles the resulting `.cpp` with `-Wno-error -w`.
+- `Makefile` regenerates `src/amalgamation/duckdb.{hpp,cpp}` on demand.
 
 ## Skeleton in place
 
-- `Makefile` declares `app-objects` including the driver, stubs, the
-  amalgamation, and the two extensions.
+- `app-objects` picks up the driver, stubs, amalgamation, and both linked
+  extensions.
 
-**Next:** audit `miniosv/stubs/posix_stubs.cc` (and the extension symbol
-surface generally) — turn every "silent stub" into either a real
-implementation or an explicit-panic stub that names itself on the serial
-console before halting. No more silent misbehaviour.
+**Next:** open. Bootstrap is done; port surface is loud about what it does
+not support. Follow-up threads (from earlier discussion): persistent
+storage would need NVMe + FS in the kernel; a network-served query
+protocol would need networking exposed to app code.
