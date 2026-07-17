@@ -15,6 +15,7 @@
 #include "tpch_extension.hpp"
 #include "core_functions_extension.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -88,11 +89,48 @@ bool statement_complete(const std::string &sql)
     return end != std::string::npos && sql[end] == ';';
 }
 
+// Meta-commands are single lines starting with '.', modelled on the sqlite
+// CLI ("dot commands"). They short-circuit before the SQL accumulator, do
+// not require a terminating ';', and only match at the start of a fresh
+// statement (i.e. when the accumulator is empty).
+bool handle_meta(const std::string &cmd, bool &timer_on)
+{
+    if (cmd == ".timer on")  { timer_on = true;  printf("Timer on.\n");  return true; }
+    if (cmd == ".timer off") { timer_on = false; printf("Timer off.\n"); return true; }
+    if (cmd == ".help" || cmd == ".?") {
+        printf("Meta-commands (each on its own line, no trailing ';'):\n");
+        printf("  .timer on    print elapsed wall-clock time after each query\n");
+        printf("  .timer off   silence timing (default)\n");
+        printf("  .help        show this list\n");
+        return true;
+    }
+    printf("Unknown meta-command '%s'. Try .help.\n", cmd.c_str());
+    return true;
+}
+
+void print_elapsed(std::chrono::steady_clock::duration d)
+{
+    // Auto-scale so short queries do not print as "0.000 ms". Anything at
+    // or above 1 s is shown in seconds so tables with big scans stay
+    // readable.
+    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();
+    if (ns < 1'000) {
+        printf("Run Time: %lld ns\n", (long long)ns);
+    } else if (ns < 1'000'000) {
+        printf("Run Time: %.3f us\n", ns / 1'000.0);
+    } else if (ns < 1'000'000'000) {
+        printf("Run Time: %.3f ms\n", ns / 1'000'000.0);
+    } else {
+        printf("Run Time: %.3f s\n", ns / 1'000'000'000.0);
+    }
+}
+
 void print_banner()
 {
     printf("\n");
     printf("miniduckdb REPL — in-memory DuckDB on miniOSv\n");
     printf("End statements with ';'. Ctrl-C cancels, Ctrl-D exits.\n");
+    printf("Meta-commands start with '.'; try .help.\n");
     printf("\n");
 }
 
@@ -114,6 +152,8 @@ extern "C" void osv_app_main()
 
     print_banner();
 
+    bool timer_on = false;
+
     std::string sql;
     std::string line;
     bool eof = false;
@@ -128,6 +168,14 @@ extern "C" void osv_app_main()
             continue;
         }
 
+        // Meta-commands (.timer on/off, .help). Only recognised at the
+        // start of a fresh statement so they cannot swallow a line inside
+        // a multi-line SQL block that happens to begin with '.'.
+        if (sql.empty() && !line.empty() && line[0] == '.') {
+            handle_meta(line, timer_on);
+            continue;
+        }
+
         if (!sql.empty()) sql.push_back('\n');
         sql += line;
 
@@ -135,8 +183,15 @@ extern "C" void osv_app_main()
             continue;
         }
 
+        // Time only Query(); Print() is UI and shouldn't skew the number
+        // reviewers care about.
+        auto start = std::chrono::steady_clock::now();
         auto result = con.Query(sql);
+        auto end   = std::chrono::steady_clock::now();
         result->Print();
+        if (timer_on) {
+            print_elapsed(end - start);
+        }
         sql.clear();
     }
 
