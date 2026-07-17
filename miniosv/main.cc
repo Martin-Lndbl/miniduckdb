@@ -1,14 +1,23 @@
 // osv_app_main is the entry point miniOSv calls once early boot finishes.
-// This is the bootstrap stub for the DuckDB port: it prints a marker and
-// spins, so the kernel banner stays visible on the serial console. Actual
-// DuckDB hookup lands in later commits (see miniosv/docs/PLAN.md).
+// This is the miniOSv-side driver for the DuckDB port. For the first
+// bootstrap milestone it opens an in-memory database, runs a trivial
+// SELECT, prints the result, and halts so the guest console keeps the
+// output visible.
+
+#include "duckdb.hpp"
 
 #include <cstdio>
 
 extern "C" void osv_app_main()
 {
-    printf("miniduckdb: hello from the DuckDB port bootstrap\n");
+    printf("miniduckdb: opening in-memory database\n");
+    duckdb::DuckDB db(nullptr);
+    duckdb::Connection con(db);
 
+    auto result = con.Query("SELECT 42 AS answer, 'hello from miniOSv' AS greeting;");
+    result->Print();
+
+    printf("miniduckdb: query complete; halting\n");
     while (true) {
         asm volatile("" ::: "memory");
     }
