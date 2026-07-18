@@ -25,8 +25,10 @@
 //   lgamma, tgamma   SQL LGAMMA(x), TGAMMA(x); same story.
 
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
 #include <cmath>
+#include <sys/syscall.h>
 #include <sys/types.h>
 
 namespace {
@@ -41,10 +43,18 @@ namespace {
             sym);
     fflush(stderr);
     fflush(stdout);
-    // cli+hlt keeps the CPU halted definitively (an NMI could still wake
-    // it, but nothing in this image sends one).
+    // Halt the CPU definitively: mask interrupts, then wait. On x86 that's
+    // cli+hlt; on aarch64 it's masking IRQ/FIQ (DAIFSet I|F) then wfi. An
+    // NMI (x86) / SError (aarch64) could still wake it, but nothing in this
+    // image sends one.
     while (true) {
+#if defined(__x86_64__)
         asm volatile("cli\n\thlt");
+#elif defined(__aarch64__)
+        asm volatile("msr daifset, #3\n\twfi");
+#else
+#error "posix_stubs: unsupported architecture for halt"
+#endif
     }
 }
 
@@ -78,5 +88,37 @@ PANIC_STUB1(sinh,   double, double)
 PANIC_STUB1(tanh,   double, double)
 PANIC_STUB1(lgamma, double, double)
 PANIC_STUB1(tgamma, double, double)
+
+// syscall(): miniOSv is a unikernel — there is no syscall() instruction path
+// for app code and llvm-libc ships no syscall() wrapper. DuckDB's RandomEngine
+// seeds its PRNG with syscall(SYS_getrandom, ...) whenever SYS_getrandom is
+// defined; it is on aarch64's <bits/syscall.h> but NOT on x64's (which only
+// defines __NR_getrandom), so this reference only appears in the arm build,
+// where the x86 build silently falls through to its chrono fallback instead.
+//
+// Rather than panic (this sits on a live path — RandomEngine is constructed
+// for any query that touches random()/sampling/hash seeds), forward the one
+// SYS_getrandom case to miniOSv's native getrandom() so seeding stays real,
+// and return -1/ENOSYS for anything else so callers take their own fallback,
+// matching the x64 build's implicit behaviour.
+ssize_t getrandom(void *buf, size_t count, unsigned int flags);
+
+long syscall(long number, ...)
+{
+    va_list ap;
+    va_start(ap, number);
+#ifdef SYS_getrandom
+    if (number == SYS_getrandom) {
+        void        *buf   = va_arg(ap, void *);
+        size_t       count = va_arg(ap, size_t);
+        unsigned int flags = va_arg(ap, unsigned int);
+        va_end(ap);
+        return getrandom(buf, count, flags);
+    }
+#endif
+    va_end(ap);
+    errno = ENOSYS;
+    return -1;
+}
 
 }

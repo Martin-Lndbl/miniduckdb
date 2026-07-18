@@ -58,6 +58,17 @@ app-objects = app/miniosv/main.o \
 DUCKDB_AMAL_HPP := app/src/amalgamation/duckdb.hpp
 DUCKDB_AMAL_CPP := app/src/amalgamation/duckdb.cpp
 
+# Vendored SIMD code in the amalgamation (snappy, zstd, brotli, mbedtls)
+# includes <arm_neon.h> under __ARM_NEON. That header ships in clang's
+# builtin resource directory, which the aarch64 kernel build drops by
+# compiling -nostdinc (the x86 build keeps system includes, so it finds
+# <immintrin.h> for free). Re-add just the resource include dir, at lowest
+# priority, so the intrinsic headers resolve without its freestanding
+# stddef/stdint shadowing OSv's own (include/api is earlier on the path).
+ifeq ($(arch),aarch64)
+DUCKDB_RESOURCE_INCLUDE := -isystem $(shell $(CXX) -print-resource-dir)/include
+endif
+
 # One Python invocation produces both files; GNU-make grouped targets (`&:`)
 # stops parallel make from firing the script twice.
 $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
@@ -92,6 +103,7 @@ $(DUCKDB_AMAL_CPP) $(DUCKDB_AMAL_HPP) &:
 $(out)/app/src/amalgamation/duckdb.o: $(DUCKDB_AMAL_CPP) | generated-headers $(out)/.libcxx-built
 	$(makedir)
 	$(call quiet, $(CXX) $(CXXFLAGS) -Iapp/miniosv/stubs \
+	    $(DUCKDB_RESOURCE_INCLUDE) \
 	    -DDUCKDB_DISABLE_BUILTIN_HTTPLIB \
 	    -DDUCKDB_MINIOSV_NO_WCHAR_INSTANTIATIONS \
 	    -include app/miniosv/stubs/wchar_shim.hpp \
@@ -112,7 +124,8 @@ $(out)/app/miniosv/main.o: CXXFLAGS += -Iapp/src/include \
 # guards and would double-define everything the extensions include). Mirror
 # the amalgamation's feature-disables and the wchar shim so template code
 # compiles cleanly on narrow-only libc++.
-DUCKDB_EXT_CXXFLAGS := -Iapp/miniosv/stubs \
+DUCKDB_EXT_CXXFLAGS := $(DUCKDB_RESOURCE_INCLUDE) \
+                       -Iapp/miniosv/stubs \
                        -Iapp/src/include \
                        -Iapp/third_party/fmt/include \
                        -Iapp/third_party/hyperloglog \
