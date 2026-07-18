@@ -22,6 +22,8 @@
 
 namespace {
 
+#if defined(__x86_64__)
+
 // COM1 UART register layout (see drivers/isa-serial-base.cc in miniOSv).
 constexpr uint16_t COM1_BASE   = 0x3f8;
 constexpr uint16_t COM1_DATA   = COM1_BASE + 0;
@@ -42,6 +44,36 @@ int read_char_blocking()
     }
     return inb(COM1_DATA);
 }
+
+#elif defined(__aarch64__)
+
+// PL011 UART register layout (see drivers/pl011.cc in miniOSv). aarch64 has
+// no port I/O, so the UART is memory-mapped. QEMU's "virt" machine — the
+// target scripts/run.py boots — maps PL011 at 0x9000000. Registers are
+// accessed as 32-bit MMIO (byte accesses don't decode on the SBSA UART);
+// RXFE (receive FIFO empty) in the flag register gates a blocking read of
+// the data register.
+constexpr uintptr_t PL011_BASE   = 0x9000000;
+constexpr uintptr_t UARTDR       = PL011_BASE + 0x00;
+constexpr uintptr_t UARTFR       = PL011_BASE + 0x18;
+constexpr uint32_t  UARTFR_RXFE  = 1u << 4;
+
+inline uint32_t mmio_read32(uintptr_t addr)
+{
+    return *reinterpret_cast<volatile uint32_t *>(addr);
+}
+
+int read_char_blocking()
+{
+    while (mmio_read32(UARTFR) & UARTFR_RXFE) {
+        asm volatile("yield");
+    }
+    return static_cast<int>(mmio_read32(UARTDR) & 0xff);
+}
+
+#else
+#error "miniduckdb: unsupported architecture for serial console"
+#endif
 
 // Read one line from the console. Handles CR/LF as terminator, DEL/BS for
 // edits, Ctrl-C to cancel the current line (returns false), Ctrl-D as EOF
